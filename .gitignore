@@ -1,0 +1,14 @@
+.venv/
+.idea/
+.env
+__pycache__/
+data/
+outputs/
+*.egg-info/
+
+*.safetensors
+*.pt
+*.bin
+checkpoint-*/
+.env.*
+.DS_Store
