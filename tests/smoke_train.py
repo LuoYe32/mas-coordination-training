@@ -28,7 +28,7 @@ def main():
         tok.save_pretrained(model)
         LlamaForCausalLM(LlamaConfig(vocab_size=len(tok), hidden_size=32, intermediate_size=64,
             num_attention_heads=2, num_hidden_layers=1)).save_pretrained(model)
-        subprocess.run([sys.executable,'pipeline.py','examples/demo.jsonl',str(root/'data')],check=True)
+        subprocess.run([sys.executable,'-m','scripts.prepare_sft','examples/demo.jsonl',str(root/'data')],check=True)
         launch = [sys.executable]
         if args.ddp:
             with socket.socket() as sock:
@@ -36,7 +36,7 @@ def main():
                 port = sock.getsockname()[1]
             launch += ['-m','torch.distributed.run','--master-addr=127.0.0.1',
                        f'--master-port={port}','--nproc-per-node=2']
-        cmd = launch + ['train.py',str(root/'data'),'orchestrator',str(model),str(out),
+        cmd = launch + ['-m','scripts.train',str(root/'data'),'orchestrator',str(model),str(out),
                         '--cpu','--template','chat','--save-steps','1']
         subprocess.run(cmd+['--steps','1'],check=True)
         subprocess.run(cmd+['--steps','3','--resume'],check=True)

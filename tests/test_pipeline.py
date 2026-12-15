@@ -1,7 +1,9 @@
 import unittest
 from examples.demo import demo
-from pipeline import prepare, entropy, score
-from train import encode
+from src.preparation.sft import prepare
+from src.metrics.accuracy import score
+from src.metrics.information_gain import entropy
+from src.training.encoding import encode
 
 
 class Tests(unittest.TestCase):
@@ -46,7 +48,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(set(out['labels'][:-3]),{-100})
 
     def test_next_turn(self):
-        from pipeline import next_turn
+        from src.preparation.sft import next_turn
         rows=list(demo())[:4]
         prefix=next_turn(rows)
         self.assertEqual(prefix,rows[2]['steps'][:1])

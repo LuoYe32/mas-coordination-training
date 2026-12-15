@@ -1,11 +1,12 @@
 """Replay direct vs one fixed helper call. No network or gold-conditioned generation."""
-import argparse
 import json
 import re
 import math
 from collections import Counter
-from pathlib import Path
-from pipeline import norm, prepare, split, entropy, score
+from src.metrics.accuracy import norm, score
+from src.metrics.information_gain import entropy
+from src.preparation.sft import prepare
+from src.preparation.split import split
 
 # Same passage construction and retrieval as negotiation-agent/tools/ig1.py
 WORD = re.compile(r"\w+", re.UNICODE)
@@ -148,11 +149,3 @@ def run(source,out):
     report=json.dumps(summary,indent=2)
     (out/'summary.json').write_text(report+'\n')
     print(report)
-
-
-if __name__=='__main__':
-    p=argparse.ArgumentParser()
-    p.add_argument('source',type=Path)
-    p.add_argument('output',type=Path)
-    args=p.parse_args()
-    run(args.source,args.output)

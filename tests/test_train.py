@@ -1,5 +1,5 @@
 import unittest
-from train import encode
+from src.training.encoding import encode
 
 
 class Chat:

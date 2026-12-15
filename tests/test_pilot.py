@@ -1,5 +1,6 @@
 import unittest
-from pilot import replay, prepare
+from src.evaluation.browsecomp import replay
+from src.preparation.sft import prepare
 
 class ReplayTest(unittest.TestCase):
     def test_shared_probes_and_switch(self):

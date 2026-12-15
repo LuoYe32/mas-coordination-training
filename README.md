@@ -3,19 +3,36 @@
 Основной корпус по proposal — BrowseComp-Plus. HotpotQA — пилот. Python 3.11.
 Открыть каталог как проект PyCharm, интерпретатор .venv/bin/python. Для подготовки данных достаточно стандартной библиотеки.
 
+## Структура проекта
+
+Все команды выполняются из корня проекта. В PyCharm для запуска по имени модуля укажите, например, `scripts.prepare_sft`.
+
+| Путь | Назначение |
+| --- | --- |
+| `configs/training.toml` | Параметры LoRA и оптимизации. Другой файл можно указать через `--config`. |
+| `scripts/` | Команды импорта, отбора, обучения и запуска пилота |
+| `src/schemas/` | Проверка структуры траекторий и согласованности метаданных |
+| `src/metrics/` | Exact Match, F1, энтропия и расходы |
+| `src/selection/` | Выбор успешной ветки по IG, стоимости или случайно |
+| `src/preparation/` | Импорт задач, разбиение вопросов и подготовка SFT для двух ролей |
+| `src/training/` | Шаблоны, маска loss, LoRA и чекпоинты |
+| `src/evaluation/` | [Пилот BrowseComp-Plus](docs/PILOT.md) |
+| `tests/`, `examples/` | Тесты и синтетические примеры |
+| `data/`, `outputs/` | Локальные данные и результаты вне Git |
+
 ## Проверка без модели
 
     python -m unittest -v
-    python pipeline.py examples/demo.jsonl outputs/cost --strategy cost
-    python pipeline.py examples/demo.jsonl outputs/ig --strategy ig
+    python -m scripts.prepare_sft examples/demo.jsonl outputs/cost --strategy cost
+    python -m scripts.prepare_sft examples/demo.jsonl outputs/ig --strategy ig
 
 Указывайте новый выходной каталог для каждого запуска. В examples/demo.jsonl два синтетических набора с одним вымышленным вопросом, по четыре варианта. Это проверка кода, не измерение качества. В audit.jsonl одна строка на пару состояние и продолжение. Для метрик по траекториям учитывайте каждый (question_id, trajectory_id) только один раз.
 
 ## Интерфейс генератора
 
     mkdir -p data
-    python tasks.py browsecomp-plus ../negotiation-agent/external/browsecomp-plus/ig1_tasks.jsonl data/tasks.jsonl
-    python tasks.py hotpotqa data/hotpot.json data/pilot.jsonl
+    python -m scripts.import_tasks browsecomp-plus ../negotiation-agent/external/browsecomp-plus/ig1_tasks.jsonl data/tasks.jsonl
+    python -m scripts.import_tasks hotpotqa data/hotpot.json data/pilot.jsonl
 
 Это импорт вопросов и эталонов из локального формата IG-1 или HotpotQA. Корпус документов, BM25 и генерация ответов остаются у генератора. Из записи задачи передавать оркестратору только question. Эталон не включать в промпты. Прежняя выборка IG-1 уже использовалась для разведки.
 
@@ -29,7 +46,7 @@
 
 ## Выбор
 
-pipeline.next_turn(rollouts, strategy='ig') принимает полные продолжения одного вопроса с общим префиксом. Задайте prefix_length в каждой записи равным числу ранее выбранных ASK (изначально 0). Возвращает префикс плюс один выбранный шаг. При ASK генератор фиксирует историю и генерирует новые K продолжений, при ANSWER завершает. None означает отсутствие успешного варианта. Использовать только при сборе данных с эталоном.
+src.preparation.sft.next_turn(rollouts, strategy='ig') принимает полные продолжения одного вопроса с общим префиксом. Задайте prefix_length в каждой записи равным числу ранее выбранных ASK (изначально 0). Возвращает префикс плюс один выбранный шаг. При ASK генератор фиксирует историю и генерирует новые K продолжений, при ANSWER завершает. None означает отсутствие успешного варианта. Использовать только при сборе данных с эталоном.
 
 Для парного сравнения CLI рассматривает все наблюдавшиеся состояния, включая состояния на альтернативных ветках. Состояние определяется вопросом и видимой историей запросов и ответов. При совпадении истории нужен одинаковый набор проб. Один target на состояние для каждой стратегии. Примеры субагента возникают только при выборе ASK, поэтому их количество может различаться.
 
@@ -41,19 +58,19 @@ pipeline.next_turn(rollouts, strategy='ig') принимает полные пр
 
     python -m pip install -r requirements-train.txt
     python -m unittest -v
-    python smoke_train.py
-    python smoke_train.py --ddp
+    python -m tests.smoke_train
+    python -m tests.smoke_train --ddp
 
 Последние команды создают крошечную модель со случайными весами и проверяют обучение, восстановление и ротацию чекпоинтов на CPU. Для DDP нужны локальные сокеты. Демо-данные предназначены для технической проверки.
 
 ### Один процесс
 
-    python train.py outputs/ig orchestrator /path/to/model outputs/orc
-    python train.py outputs/ig subagent /path/to/model outputs/sub
+    python -m scripts.train outputs/ig orchestrator /path/to/model outputs/orc
+    python -m scripts.train outputs/ig subagent /path/to/model outputs/sub
 
 ### Восемь GPU одного узла
 
-    torchrun --standalone --nproc-per-node=8 train.py outputs/ig orchestrator /path/to/model outputs/orc-ddp --precision bf16 --template chat --save-steps 50
+    torchrun --standalone --nproc-per-node=8 -m scripts.train outputs/ig orchestrator /path/to/model outputs/orc-ddp --precision bf16 --template chat --save-steps 50
 
 После прерывания повторите ту же команду с флагом --resume. Не запускайте независимые задания в один каталог. Для нескольких узлов нужны параметры планировщика и общая файловая система.
 
