@@ -128,10 +128,9 @@ def run(source,out):
         for (role,part),items in examples.items():
             write(folder/f'{role}_{part}.jsonl',items)
         summary[mode]={f'{r}_{p}':len(ex) for (r,p),ex in examples.items()}
-        roots={r['question_id']:r['state_id'] for r in reversed(audit)}
         for r in audit:
             key=r['question_id']
-            if r['selected'] and r['state_id']==roots[key]:
+            if r['selected'] and r["step"]==0:
                 stats[key][mode]='ASK' if r['asks'] else 'ANSWER'
                 stats[key][mode+'_tokens']=r['tokens']
     values=list(stats.values())
