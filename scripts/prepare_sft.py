@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from src.preparation.sft import prepare
+from src.schemas.trajectory import read_jsonl
 
 
 def main():
@@ -19,9 +20,8 @@ def main():
     if args.nli_model:
         from src.metrics.semantic import EntailmentJudge
         judge = EntailmentJudge(args.nli_model, args.nli_threshold)
-    with args.input.open() as f:
-        audit, examples = prepare((json.loads(l) for l in f if l.strip()), args.strategy,
-                                  judge=judge, resources=args.resources, max_asks=args.max_asks)
+    audit, examples = prepare(read_jsonl(args.input), args.strategy, judge=judge,
+                              resources=args.resources, max_asks=args.max_asks)
     args.output.mkdir(parents=True, exist_ok=False)
     def write(name, rows):
         with (args.output / (name+'.jsonl')).open('w') as f:

@@ -1,12 +1,13 @@
 """Produce role-specific targets without exposing the gold answer."""
 from collections import defaultdict
+from collections.abc import Iterable
 
 from src.preparation.trajectory import group_candidates
-from src.schemas.trajectory import require
+from src.schemas.trajectory import Row, Trajectory, require
 from src.selection.strategies import choose
 
 
-def prepare(rows, strategy='ig', seed=42, *, judge=None, resources=None, max_asks=None):
+def prepare(rows: Iterable[Row], strategy='ig', seed=42, *, judge=None, resources=None, max_asks=None):
     require(strategy in ('cost','ig','random','step','success_ig'), 'Unknown strategy')
     states = group_candidates(rows, judge=judge, resources=resources, max_asks=max_asks)
     audit, examples = [], defaultdict(list)
@@ -23,14 +24,14 @@ def prepare(rows, strategy='ig', seed=42, *, judge=None, resources=None, max_ask
     return audit, examples
 
 
-def next_turn(rollouts, strategy='ig', **options):
+def next_turn(rollouts: Iterable[Row], strategy='ig', **options):
     """Choose the first action from K completed continuations of one shared history."""
-    rows = list(rollouts)
-    require(rows and len({r['question_id'] for r in rows}) == 1, 'Expected one question')
-    offsets = {r.get('prefix_length',0) for r in rows}
+    rows = [Trajectory.model_validate(r) for r in rollouts]
+    require(rows and len({r.question_id for r in rows}) == 1, 'Expected one question')
+    offsets = {r.prefix_length for r in rows}
     require(len(offsets)==1, 'Different prefix lengths')
     i = offsets.pop()
-    require(all(0 <= i < len(r['steps']) and r['steps'][:i] == rows[0]['steps'][:i]
+    require(all(r.steps[:i] == rows[0].steps[:i]
                 for r in rows), 'Inconsistent history')
     audit,_ = prepare(rows,strategy,**options)
     current = [c for c in audit if c['step']==i]
@@ -38,5 +39,5 @@ def next_turn(rollouts, strategy='ig', **options):
     winner = next((c for c in current if c['selected']),None)
     if winner is None:
         return None
-    row = next(r for r in rows if r['trajectory_id']==winner['trajectory_id'])
-    return row['steps'][:i+1]
+    row = next(r for r in rows if r.trajectory_id==winner['trajectory_id'])
+    return [s.model_dump(exclude_unset=True) for s in row.steps[:i+1]]

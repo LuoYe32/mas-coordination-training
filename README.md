@@ -1,7 +1,25 @@
 # MAS coordination training
 
 Основной корпус по proposal — BrowseComp-Plus. HotpotQA — пилот. Python 3.11.
-Открыть каталог как проект PyCharm, интерпретатор .venv/bin/python. Для подготовки данных достаточно стандартной библиотеки.
+Открыть каталог как проект PyCharm, интерпретатор .venv/bin/python. Для подготовки данных требуется Pydantic v2.
+
+    python -m pip install -r requirements.txt
+
+## Контракт генератора
+
+[JSON Schema одной траектории](docs/trajectory.schema.json) и [примеры JSONL](examples/demo.jsonl). Для обновления схемы после изменения моделей выполните команду из корня проекта.
+
+    python -m scripts.export_schema > docs/trajectory.schema.json
+
+Каждая непустая строка JSONL содержит один объект. Пример проверки на стороне генератора:
+
+```python
+from src.schemas.trajectory import Trajectory
+
+trajectory = Trajectory.model_validate_json(line)
+```
+
+Для словаря используйте Trajectory.model_validate(row). Счётчики должны быть целыми числами без преобразования из строк. ID документов допускают строки и целые числа. Неизвестные поля сохраняются как метаданные, но не включаются автоматически в промпт. Внешняя JSON Schema описывает поля и варианты шагов. Для проверки порядка ASK* ANSWER, бюджета, длины префикса и согласованности числа проб нужен Python-валидатор. При обработке набора prepare дополнительно проверяет уникальность пары идентификаторов и согласованность вопроса, эталона и разбиения внутри question_id.
 
 ## Структура проекта
 
