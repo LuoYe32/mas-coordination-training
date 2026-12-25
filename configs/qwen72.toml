@@ -1,0 +1,11 @@
+# Qwen2.5-72B-Instruct, 8-way ZeRO-3, one example per device
+[lora]
+r = 8
+lora_alpha = 16
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+[trainer]
+learning_rate = 0.00005
+gradient_accumulation_steps = 4
+save_total_limit = 2
+seed = 42

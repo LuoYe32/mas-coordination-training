@@ -1,0 +1,2 @@
+{"question_id":"q1","question":"Where is North Hall?","turns":[{"query":"North Hall address","documents":[{"id":1,"text":"North Hall is in Leeds."}],"reply":"North Hall is in Leeds."}],"answer":"Leeds"}
+{"question_id":"q2","question":"Which river flows through Paris?","turns":[{"query":"Paris river","documents":[{"id":"a","text":"The Seine runs through Paris."}],"reply":"The Seine runs through Paris."}],"answer":"Seine"}

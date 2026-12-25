@@ -1,0 +1,117 @@
+"""Contracts for training inputs and the TOML configuration."""
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    NonNegativeInt,
+    PositiveFloat,
+    PositiveInt,
+    model_validator,
+)
+
+Text = Annotated[str, Field(pattern=r"\S")]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid", allow_inf_nan=False, hide_input_in_errors=True
+    )
+
+
+class SFTExample(StrictModel):
+    question_id: Text
+    state_id: Text
+    prompt: Text
+    completion: Text
+
+
+class AdapterSettings(StrictModel):
+    r: PositiveInt
+    lora_alpha: PositiveInt
+    target_modules: Text | Annotated[list[Text], Field(min_length=1)]
+    lora_dropout: Annotated[float, Field(ge=0, lt=1)] = 0.0
+
+
+class TrainerSettings(StrictModel):
+    learning_rate: PositiveFloat
+    save_total_limit: PositiveInt
+    seed: NonNegativeInt
+    gradient_accumulation_steps: PositiveInt = 1
+
+
+class TrainingConfig(StrictModel):
+    lora: AdapterSettings
+    trainer: TrainerSettings
+
+
+class RunOptions(StrictModel):
+    role: Literal["orchestrator", "subagent", "shared"]
+    limit: PositiveInt
+    epochs: PositiveFloat
+    steps: Literal[-1] | PositiveInt
+    save_steps: PositiveInt
+    folder: Path
+    model: Path
+    out: Path
+    config: Path
+    precision: Literal["auto", "bf16", "fp32"]
+    template: Literal["auto", "chat", "plain"]
+    cpu: bool
+    resume: bool
+    zero3: Path | None = None
+    local_rank: int | None = None
+
+
+class HistoryTurn(StrictModel):
+    query: Text
+    reply: Text
+
+
+class Evidence(StrictModel):
+    id: Text | int
+    text: Text
+
+
+class DecisionContext(StrictModel):
+    question: Text
+    history: list[HistoryTurn]
+    resources: list[Text] | None = None
+    remaining_asks: NonNegativeInt | None = None
+
+
+class ReplyContext(StrictModel):
+    question: Text
+    query: Text
+    documents: list[Evidence]
+
+
+class SharedExample(SFTExample):
+    role: Literal["orchestrator", "subagent"]
+
+    @model_validator(mode="after")
+    def check_local_context(self):
+        if self.role == "orchestrator":
+            DecisionContext.model_validate_json(self.prompt)
+            if (
+                not self.completion.startswith(("ASK: ", "ANSWER: "))
+                or not self.completion.split(":", 1)[1].strip()
+            ):
+                raise ValueError("Expected ASK or ANSWER")
+        else:
+            ReplyContext.model_validate_json(self.prompt)
+        return self
+
+
+class Turn(HistoryTurn):
+    documents: list[Evidence]
+
+
+class Dialogue(StrictModel):
+    question_id: Text
+    question: Text
+    turns: list[Turn]
+    answer: Text
