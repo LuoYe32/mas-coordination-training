@@ -12,3 +12,10 @@ outputs/
 checkpoint-*/
 .env.*
 .DS_Store
+.ruff_cache/
+.pytest_cache/
+*.log
+*.ckpt
+*.pth
+wandb/
+runs/
