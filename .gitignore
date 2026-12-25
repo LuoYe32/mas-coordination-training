@@ -19,3 +19,4 @@ checkpoint-*/
 *.pth
 wandb/
 runs/
+.mypy_cache/

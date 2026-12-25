@@ -8,7 +8,7 @@ from src.training.checkpoint import complete_checkpoint
 
 
 class SharedTest(unittest.TestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -17,7 +17,7 @@ class SharedTest(unittest.TestCase):
         self.row = json.loads(Path("examples/selected_train.jsonl").read_text().splitlines()[0])
         self.train.write_text(json.dumps(self.row))
 
-    def test_turns(self):
+    def test_turns(self) -> None:
         self.row["turns"] *= 2
         self.train.write_text(json.dumps(self.row))
         export(self.root, self.out)
@@ -29,7 +29,7 @@ class SharedTest(unittest.TestCase):
         self.assertEqual(rows[4]["completion"], "ANSWER: Leeds")
         self.assertNotIn("reply", json.loads(rows[1]["prompt"]))
 
-    def test_leak(self):
+    def test_leak(self) -> None:
         for changes in [
             {"question_id": "alias", "question": " WHERE is NORTH Hall? "},
             {"question": "Different"},
@@ -39,12 +39,12 @@ class SharedTest(unittest.TestCase):
                 export(self.root, self.out)
             self.assertFalse(self.out.exists())
 
-    def test_mixed(self):
+    def test_mixed(self) -> None:
         (self.root / "subagent_train.jsonl").touch()
         with self.assertRaisesRegex(ValueError, "one input"):
             export(self.root, self.out)
 
-    def test_zero(self):
+    def test_zero(self) -> None:
         path = self.root / "checkpoint-5"
         step = path / "global_step5"
         step.mkdir(parents=True)

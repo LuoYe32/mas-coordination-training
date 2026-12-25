@@ -1,13 +1,17 @@
 import hashlib
 import json
+import math
+import uuid
 from pathlib import Path
+from typing import Any
 
 from src.jsonl import read_records
 from src.preparation.shared import SplitGuard
-from src.schemas.training import RunOptions, SFTExample, SharedExample, TrainingConfig
+from src.schemas.training import RunOptions, SFTExample, SharedExample, TrainingConfig, ZeroConfig
 
-from .checkpoint import complete_checkpoint
+from .checkpoint import recovery, seal
 from .encoding import encode, use_chat
+from .runtime import check_space, log, write_json
 
 
 def train(args: RunOptions, config: TrainingConfig) -> None:
@@ -23,7 +27,6 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
         default_data_collator,
         set_seed,
     )
-    from transformers.trainer_utils import get_last_checkpoint
 
     state = PartialState(cpu=args.cpu)
     set_seed(config.trainer.seed)
@@ -37,16 +40,17 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
     bf16 = capable and args.precision != "fp32"
     tok = AutoTokenizer.from_pretrained(args.model, local_files_only=True)
     guard = SplitGuard()
-    counts = {}
+    counts: dict[str, int] = {}
     digest = hashlib.sha256()
 
-    def dataset(split):
+    def dataset(split: str) -> list[dict[str, Any]] | None:
         source = args.folder / f"{args.role}_{split}.jsonl"
         if split == "validation" and not source.exists():
             return None
         data = []
         digest.update(split.encode())
         for row in read_records(source, schema.model_validate_json):
+            role: str
             if isinstance(row, SharedExample):
                 guard.check(row, split)
                 role = row.role
@@ -68,7 +72,8 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
     validation = dataset("validation")
     if args.role == "shared" and len(counts) != 2:
         raise ValueError("Shared training requires both roles")
-    manifest = dict(
+    log.info("train=%s validation=%d", counts, len(validation or []))
+    manifest: dict[str, Any] = dict(
         config=config.model_dump(),
         role=args.role,
         validation_rows=len(validation or []),
@@ -85,26 +90,29 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
     if args.zero3:
         if not bf16:
             raise ValueError("ZeRO-3 profile requires CUDA BF16")
-        manifest["zero3"] = json.loads(args.zero3.read_text())
-        if manifest["zero3"]["zero_optimization"]["stage"] != 3:
-            raise ValueError("Expected ZeRO stage 3")
+        manifest["zero3"] = ZeroConfig.model_validate_json(args.zero3.read_bytes()).model_dump()
+
     meta = args.out / "run.json"
     checkpoint = None
     if args.resume:
         if not meta.exists() or json.loads(meta.read_text()) != manifest:
             raise ValueError("Missing run.json or incompatible run settings/data")
-        checkpoint = get_last_checkpoint(str(args.out))
-        if not checkpoint or not complete_checkpoint(
-            Path(checkpoint), bool(args.zero3), state.num_processes
-        ):
-            raise ValueError("No complete Trainer checkpoint. Inspect the latest checkpoint.")
+        selected, rejected = recovery(args.out, bool(args.zero3), state.num_processes)
+        checkpoint = str(selected)
+        log.info("resume %s", checkpoint)
+        state.wait_for_everyone()
+        if state.is_main_process:
+            for path in rejected:
+                dest = path.with_name(f"incomplete-{path.name}-{uuid.uuid4().hex}")
+                log.warning("Preserving incomplete checkpoint at %s", dest)
+                path.rename(dest)
     elif args.out.exists():
         raise ValueError("Output already exists. Use --resume or a fresh output path.")
     # All ranks must complete the existence check before rank zero creates the directory.
     state.wait_for_everyone()
     if state.is_main_process and not args.resume:
         args.out.mkdir(parents=True)
-        meta.write_text(json.dumps(manifest, indent=2))
+        write_json(meta, manifest)
     state.wait_for_everyone()
 
     # Trainer must install the ZeRO-3 configuration before loading the base.
@@ -115,6 +123,7 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
         num_train_epochs=args.epochs,
         max_steps=args.steps,
         logging_steps=1,
+        logging_nan_inf_filter=False,
         save_strategy="steps",
         eval_strategy="steps" if validation else "no",
         eval_steps=args.save_steps,
@@ -143,11 +152,36 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
     if state.is_main_process:
         model.print_trainable_parameters()
 
-    class FinalValidation(TrainerCallback):
-        def on_step_end(self, args, state, control, **kwargs):
+    reserve = args.min_free_gib * 2**30
+
+    class TrainingMonitor(TrainerCallback):
+        def on_log(
+            self,
+            args: Any,
+            state: Any,
+            control: Any,
+            logs: dict[str, Any] | None = None,
+            **kwargs: Any,
+        ) -> None:
+            if logs and state.is_world_process_zero:
+                log.info("step=%s metrics=%s", state.global_step, logs)
+            if logs and any(isinstance(v, float) and not math.isfinite(v) for v in logs.values()):
+                raise FloatingPointError(f"Non-finite metric at step {state.global_step}")
+
+        def on_save(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+            trainer.accelerator.wait_for_everyone()
+            if state.is_world_process_zero:
+                path = Path(args.output_dir) / f"checkpoint-{state.global_step}"
+                seal(path, bool(args.deepspeed), args.world_size)
+                log.info("sealed %s", path)
+            trainer.accelerator.wait_for_everyone()
+
+        def on_step_end(self, args: Any, state: Any, control: Any, **kwargs: Any) -> Any:
             if validation and state.global_step == state.max_steps:
                 control.should_evaluate = True
                 control.should_save = True
+            if control.should_save or state.global_step == state.max_steps:
+                check_space(Path(args.output_dir), reserve)
             return control
 
     trainer = Trainer(
@@ -155,7 +189,7 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
         args=cfg,
         train_dataset=data,
         eval_dataset=validation,
-        callbacks=[FinalValidation()],
+        callbacks=[TrainingMonitor()],
         data_collator=default_data_collator,
     )
     # Accelerate may label CPU ranks cpu:0, which torch.load cannot use as map_location.
@@ -177,8 +211,8 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
             best_checkpoint=trainer.state.best_model_checkpoint,
             global_step=trainer.state.global_step,
         )
-        (args.out / "metrics.json").write_text(json.dumps(summary, indent=2))
-        (args.out / "history.json").write_text(json.dumps(trainer.state.log_history, indent=2))
+        write_json(args.out / "metrics.json", summary)
+        write_json(args.out / "history.json", trainer.state.log_history)
     state.wait_for_everyone()
 
     if args.zero3:
@@ -191,4 +225,4 @@ def train(args: RunOptions, config: TrainingConfig) -> None:
             device_bytes=torch.cuda.get_device_properties(device).total_memory,
         )
         path = args.out / f"memory-step{trainer.state.global_step}-rank{state.process_index}.json"
-        path.write_text(json.dumps(usage, indent=2))
+        write_json(path, usage)

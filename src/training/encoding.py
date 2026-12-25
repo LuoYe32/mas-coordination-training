@@ -1,4 +1,7 @@
-def user_content(role, prompt):
+from typing import Any
+
+
+def user_content(role: str, prompt: str) -> str:
     if role not in ("orchestrator", "subagent"):
         raise ValueError("Expected a concrete role for this turn")
     instruction = (
@@ -9,18 +12,20 @@ def user_content(role, prompt):
     return instruction + "\n" + prompt
 
 
-def format_input(role, prompt):
+def format_input(role: str, prompt: str) -> str:
     return user_content(role, prompt) + "\nResponse:\n"
 
 
-def use_chat(tokenizer, mode):
+def use_chat(tokenizer: Any, mode: str) -> bool:
     available = bool(getattr(tokenizer, "chat_template", None))
     if mode == "chat" and not available:
         raise ValueError("Tokenizer has no chat template")
     return mode != "plain" and available
 
 
-def encode(tokenizer, role, row, limit, mode="auto"):
+def encode(
+    tokenizer: Any, role: str, row: dict[str, Any], limit: int, mode: str = "auto"
+) -> dict[str, list[int]]:
     if use_chat(tokenizer, mode):
         messages = [dict(role="user", content=user_content(role, row["prompt"]))]
         prefix = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)

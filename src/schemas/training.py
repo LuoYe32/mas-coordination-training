@@ -64,6 +64,15 @@ class RunOptions(StrictModel):
     resume: bool
     zero3: Path | None = None
     local_rank: int | None = None
+    min_free_gib: NonNegativeInt = 1
+
+    @model_validator(mode="after")
+    def check_device(self) -> "RunOptions":
+        if self.cpu and (self.zero3 or self.precision == "bf16"):
+            raise ValueError("CPU mode cannot use ZeRO-3 or BF16")
+        if self.zero3 and self.precision == "fp32":
+            raise ValueError("ZeRO-3 requires BF16")
+        return self
 
 
 class HistoryTurn(StrictModel):
@@ -93,7 +102,7 @@ class SharedExample(SFTExample):
     role: Literal["orchestrator", "subagent"]
 
     @model_validator(mode="after")
-    def check_local_context(self):
+    def check_local_context(self) -> "SharedExample":
         if self.role == "orchestrator":
             DecisionContext.model_validate_json(self.prompt)
             if (
@@ -115,3 +124,14 @@ class Dialogue(StrictModel):
     question: Text
     turns: list[Turn]
     answer: Text
+
+
+class ZeroStage(BaseModel):
+    model_config = ConfigDict(strict=True, extra="allow")
+    stage: Literal[3]
+    stage3_gather_16bit_weights_on_model_save: Literal[True]
+
+
+class ZeroConfig(BaseModel):
+    model_config = ConfigDict(strict=True, extra="allow")
+    zero_optimization: ZeroStage

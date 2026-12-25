@@ -5,10 +5,11 @@ import tomllib
 from pathlib import Path
 
 from src.schemas.training import RunOptions, TrainingConfig
+from src.training.runtime import check_space, journal
 from src.training.train_sft import train
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("folder", type=Path)
     p.add_argument("role", choices=["shared", "orchestrator", "subagent"])
@@ -27,11 +28,16 @@ def main():
     p.add_argument(
         "--config", type=Path, default=Path(__file__).resolve().parents[1] / "configs/training.toml"
     )
-    args = RunOptions.model_validate(vars(p.parse_args()))
+    p.add_argument("--min-free-gib", type=int, default=1)
+    raw = p.parse_args()
+    raw.out = raw.out.resolve()
+    with journal(raw.out):
+        args = RunOptions.model_validate(vars(raw))
+        check_space(args.out.parent, args.min_free_gib * 2**30)
 
-    with args.config.open("rb") as f:
-        config = TrainingConfig.model_validate(tomllib.load(f))
-    train(args, config)
+        with args.config.open("rb") as f:
+            config = TrainingConfig.model_validate(tomllib.load(f))
+        train(args, config)
 
 
 if __name__ == "__main__":
