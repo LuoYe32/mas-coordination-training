@@ -3,11 +3,12 @@
 import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
 
 from src.preparation.shared import merge_roles
 
 
-def export(source: Path, out: Path):
+def export(source: Path, out: Path) -> dict[str, Any]:
     if out.exists():
         raise ValueError("Output already exists")
     out.parent.mkdir(parents=True, exist_ok=True)

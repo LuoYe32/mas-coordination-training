@@ -12,7 +12,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ddp", action="store_true")
     args = parser.parse_args()
@@ -69,9 +69,16 @@ def main():
             "1",
         ]
         subprocess.run(cmd + ["--steps", "1"], check=True)
+        broken = out / "checkpoint-2"
+        broken.mkdir()
+        (broken / "trainer_state.json").write_text("{")
+
         subprocess.run(cmd + ["--steps", "3", "--resume"], check=True)
         assert (out / "adapter_model.safetensors").exists() and (out / "tokenizer.json").exists()
         assert len(list(out.glob("checkpoint-*"))) == 2
+        assert len(list(out.glob("incomplete-checkpoint-2-*"))) == 1
+        assert "resume" in (root / "adapter.rank0.log").read_text()
+
         assert json.loads((out / "metrics.json").read_text())["best_eval_loss"] is not None
         state = json.loads((out / "checkpoint-3/trainer_state.json").read_text())
         assert state["global_step"] == 3 and state["log_history"][0]["step"] == 1

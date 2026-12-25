@@ -3,17 +3,20 @@
 import hashlib
 import json
 from collections import Counter
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any, Literal
 
 from src.jsonl import read_records, write_records
 from src.schemas.training import Dialogue, SFTExample, SharedExample
 
-ROLES = ("orchestrator", "subagent")
+Role = Literal["orchestrator", "subagent"]
+ROLES: tuple[Role, ...] = ("orchestrator", "subagent")
 PARTS = ("train", "validation", "test")
 
 
-def expand(dialogue: Dialogue):
-    history = []
+def expand(dialogue: Dialogue) -> Iterator[tuple[Role, dict[str, object], str]]:
+    history: list[dict[str, str]] = []
     question = dialogue.question
     for turn in dialogue.turns:
         yield "orchestrator", {"question": question, "history": list(history)}, "ASK: " + turn.query
@@ -30,7 +33,7 @@ def expand(dialogue: Dialogue):
     yield "orchestrator", {"question": question, "history": history}, "ANSWER: " + dialogue.answer
 
 
-def examples(source, part):
+def examples(source: Path, part: str) -> Iterator[tuple[str, Role, str, str]]:
     dialogues = source / f"selected_{part}.jsonl"
     if dialogues.exists():
         for d in read_records(dialogues, Dialogue.model_validate_json):
@@ -44,11 +47,11 @@ def examples(source, part):
 
 
 class SplitGuard:
-    def __init__(self):
-        self.ids = {}
-        self.questions = {}
+    def __init__(self) -> None:
+        self.ids: dict[str, tuple[str, str]] = {}
+        self.questions: dict[str, str] = {}
 
-    def check(self, row, part):
+    def check(self, row: SharedExample, part: str) -> None:
         qid = row.question_id
         question = " ".join(json.loads(row.prompt)["question"].casefold().split())
         if self.ids.setdefault(qid, (question, part)) != (question, part):
@@ -57,7 +60,7 @@ class SplitGuard:
             raise ValueError(f"Question repeated across splits: {qid}")
 
 
-def merge_roles(source: Path, out: Path):
+def merge_roles(source: Path, out: Path) -> dict[str, Any]:
     guard = SplitGuard()
     counts = {}
     if any((source / f"selected_{p}.jsonl").exists() for p in PARTS) and any(
@@ -65,7 +68,7 @@ def merge_roles(source: Path, out: Path):
     ):
         raise ValueError("Use only one input format")
 
-    def rows(part, totals):
+    def rows(part: str, totals: Counter[str]) -> Iterator[dict[str, Any]]:
         for qid, role, prompt, completion in examples(source, part):
             row = SharedExample(
                 question_id=qid,
@@ -80,7 +83,7 @@ def merge_roles(source: Path, out: Path):
 
     for part in PARTS:
         if any((source / f"{prefix}_{part}.jsonl").exists() for prefix in (*ROLES, "selected")):
-            totals = Counter()
+            totals: Counter[str] = Counter()
             write_records(out / f"shared_{part}.jsonl", rows(part, totals))
             if not totals:
                 raise ValueError(f"Empty split: {part}")

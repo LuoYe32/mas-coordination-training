@@ -8,8 +8,10 @@ import sys
 import tomllib
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from src.jsonl import read_records
+from src.preparation.shared import SplitGuard
 from src.schemas.training import SharedExample, TrainingConfig
 from src.training.encoding import encode
 
@@ -19,7 +21,7 @@ GPUS = 8
 SIZES = {32: (5120, 27648, 40, 64), 72: (8192, 29568, 64, 80)}
 
 
-def check_model(size, model):
+def check_model(size: int, model: Path) -> None:
     h, m, heads, layers = SIZES[size]
     expected = dict(
         model_type="qwen2",
@@ -37,11 +39,11 @@ def check_model(size, model):
             raise ValueError(f"Qwen2.5-{size}B: expected {name}={value}")
     index = json.loads((model / "model.safetensors.index.json").read_text())
     shards = set(index["weight_map"].values())
-    if not shards or not all((model / f).is_file() for f in shards):
+    if not shards or not all((model / f).is_file() and (model / f).stat().st_size for f in shards):
         raise ValueError("Missing safetensors shards")
 
 
-def budget(size, config):
+def budget(size: int, config: TrainingConfig) -> dict[str, float]:
     h, m, heads, layers = SIZES[size]
     kv = h // heads * 8
     params = 2 * 152064 * h + h + layers * (2 * h * (h + kv) + 3 * h * m + 2 * h + h + 2 * kv)
@@ -53,9 +55,16 @@ def budget(size, config):
     )
 
 
-def inspect_rows(folder, tok, limit):
-    lengths, longest, counts = [], {}, Counter()
+def inspect_rows(
+    folder: Path, tok: Any, limit: int
+) -> tuple[dict[str, object], list[SharedExample]]:
+    lengths: list[int] = []
+    longest: dict[str, tuple[int, SharedExample]] = {}
+    counts: Counter[str] = Counter()
+
+    guard = SplitGuard()
     for row in read_records(folder / "shared_train.jsonl", SharedExample.model_validate_json):
+        guard.check(row, "train")
         item = encode(tok, row.role, row.model_dump(), limit, "chat")
         length = len(item["input_ids"])
         lengths.append(length)
@@ -64,6 +73,15 @@ def inspect_rows(folder, tok, limit):
             longest[row.role] = (length, row)
     if len(counts) != 2:
         raise ValueError("Expected both roles in shared_train.jsonl")
+    validation = folder / "shared_validation.jsonl"
+    if validation.exists():
+        count = 0
+        for row in read_records(validation, SharedExample.model_validate_json):
+            count += 1
+            guard.check(row, "validation")
+            encode(tok, row.role, row.model_dump(), limit, "chat")
+        if not count:
+            raise ValueError("Empty validation split")
     lengths.sort()
     return dict(
         rows=counts,
@@ -73,7 +91,7 @@ def inspect_rows(folder, tok, limit):
     ), [x[1] for x in longest.values()]
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("size", type=int, choices=SIZES)
     p.add_argument("mode", choices=["budget", "check", "smoke", "train"])
@@ -84,7 +102,10 @@ def main():
     p.add_argument("--limit", type=int, default=4096)
     p.add_argument("--epochs", type=float, default=1)
     p.add_argument("--save-steps", type=int, default=100)
+    p.add_argument("--min-free-gib", type=int, default=1)
     a = p.parse_args()
+    if not math.isfinite(a.epochs) or a.epochs <= 0 or a.save_steps < 1 or a.min_free_gib < 0:
+        p.error("Invalid epochs, save interval or disk reserve")
     profile = ROOT / f"configs/qwen{a.size}.toml"
     config = TrainingConfig.model_validate(tomllib.loads(profile.read_text()))
     memory = budget(a.size, config)
@@ -99,18 +120,6 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(a.model, local_files_only=True)
     stats, longest = inspect_rows(a.data, tokenizer, a.limit)
     print(json.dumps(stats), flush=True)
-    validation = a.data / "shared_validation.jsonl"
-    if validation.exists():
-        from src.preparation.shared import SplitGuard
-
-        guard = SplitGuard()
-        for part in ("train", "validation"):
-            for row in read_records(
-                a.data / f"shared_{part}.jsonl", SharedExample.model_validate_json
-            ):
-                guard.check(row, part)
-                if part == "validation":
-                    encode(tokenizer, row.role, row.model_dump(), a.limit, "chat")
     if a.mode == "check":
         return
     if not a.out:
@@ -120,7 +129,7 @@ def main():
     if a.mode == "smoke":
         data = a.out.resolve().with_name(a.out.name + "-smoke-input")
         rows = [r.model_dump_json() + "\n" for r in longest]
-        content = "".join(rows) * (memory["effective_batch"] // 2)
+        content = "".join(rows) * (int(memory["effective_batch"]) // 2)
         sample = data / "shared_train.jsonl"
         if a.resume:
             if sample.read_text() != content:
@@ -154,6 +163,8 @@ def main():
             str(a.limit),
             "--zero3",
             str(ROOT / "configs/zero3.json"),
+            "--min-free-gib",
+            str(a.min_free_gib),
             *extra,
         ],
         cwd=ROOT,

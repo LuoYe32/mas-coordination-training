@@ -10,12 +10,14 @@ from scripts.qwen import ROOT, TrainingConfig, budget, check_model, inspect_rows
 class Chat:
     chat_template = "test"
 
-    def apply_chat_template(self, messages, tokenize, add_generation_prompt):
+    def apply_chat_template(
+        self, messages: list[dict[str, str]], tokenize: bool, add_generation_prompt: bool
+    ) -> list[int]:
         return [1] if add_generation_prompt else [1, 2, 3]
 
 
 class QwenTests(unittest.TestCase):
-    def test_profiles(self):
+    def test_profiles(self) -> None:
         for size, gib in [(32, 7.63), (72, 16.93)]:
             path = ROOT / f"configs/qwen{size}.toml"
             cfg = TrainingConfig.model_validate(tomllib.loads(path.read_text()))
@@ -23,7 +25,7 @@ class QwenTests(unittest.TestCase):
             self.assertEqual(estimate["base_bf16_gib_per_rank"], gib)
             self.assertEqual(estimate["effective_batch"], 32)
 
-    def test_model(self):
+    def test_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
             (p / "config.json").write_text(
@@ -43,12 +45,12 @@ class QwenTests(unittest.TestCase):
             (p / "model.safetensors.index.json").write_text('{"weight_map":{"a":"part"}}')
             with self.assertRaisesRegex(ValueError, "shards"):
                 check_model(32, p)
-            (p / "part").touch()
+            (p / "part").write_bytes(b"weights")
             check_model(32, p)
             with self.assertRaisesRegex(ValueError, "hidden_size"):
                 check_model(72, p)
 
-    def test_rows(self):
+    def test_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
             file = p / "shared_train.jsonl"
@@ -60,10 +62,10 @@ class QwenTests(unittest.TestCase):
                     completion="ANSWER: a",
                     prompt=json.dumps(dict(question="q", **context)),
                 )
-                for role, context in [
+                for role, context in (
                     ("orchestrator", dict(history=[])),
                     ("subagent", dict(query="q", documents=[])),
-                ]
+                )
             ]
             file.write_text(json.dumps(rows[0]))
             with self.assertRaisesRegex(ValueError, "both roles"):

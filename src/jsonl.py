@@ -9,12 +9,12 @@ T = TypeVar("T")
 
 
 def read_records(path: Path, parse: Callable[[str], T] = json.loads) -> Iterator[T]:
-    with path.open(encoding="utf-8") as stream:
+    with path.open("rb") as stream:
         for number, line in enumerate(stream, 1):
             if not line.strip():
                 continue
             try:
-                yield parse(line)
+                yield parse(line.decode("utf-8"))
             except ValueError as exc:
                 raise ValueError(f"{path}:{number}: {exc}") from exc
 
