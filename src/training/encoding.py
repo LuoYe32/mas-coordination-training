@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 
@@ -23,9 +24,45 @@ def use_chat(tokenizer: Any, mode: str) -> bool:
     return mode != "plain" and available
 
 
+def encode_messages(tok: Any, messages: list[dict[str, str]]) -> tuple[list[int], list[int]]:
+    def render(end: int, generation: bool) -> list[int]:
+        return list(
+            tok.apply_chat_template(
+                messages[:end], tokenize=True, add_generation_prompt=generation, return_dict=False
+            )
+        )
+
+    ids = render(len(messages), False)
+    labels = [-100] * len(ids)
+    for i, message in enumerate(messages):
+        if message["role"] != "assistant":
+            continue
+        before = render(i, True)
+        after = render(i + 1, False)
+        if (
+            len(before) >= len(after)
+            or after[: len(before)] != before
+            or ids[: len(after)] != after
+        ):
+            raise ValueError("Unstable chat prefix, cannot mask assistant targets")
+        labels[len(before) : len(after)] = after[len(before) :]
+    return ids, labels
+
+
 def encode(
     tokenizer: Any, role: str, row: dict[str, Any], limit: int, mode: str = "auto"
 ) -> dict[str, list[int]]:
+    if row.get("format") == "mas-v1":
+        if not use_chat(tokenizer, mode):
+            raise ValueError("mas-v1 requires a chat template")
+        messages = json.loads(row["prompt"])["messages"]
+        messages.append({"role": "assistant", "content": row["completion"]})
+        ids, labels = encode_messages(tokenizer, messages)
+        if len(ids) > limit:
+            raise ValueError(
+                f"Example {row['state_id']} needs {len(ids)} tokens. Increase --limit."
+            )
+        return dict(input_ids=ids, attention_mask=[1] * len(ids), labels=labels)
     if use_chat(tokenizer, mode):
         messages = [dict(role="user", content=user_content(role, row["prompt"]))]
         prefix = tokenizer.apply_chat_template(messages, tokenize=True, add_generation_prompt=True)

@@ -98,12 +98,34 @@ class ReplyContext(StrictModel):
     documents: list[Evidence]
 
 
+class Message(StrictModel):
+    role: Literal["user", "system", "assistant"]
+    content: Text
+
+
+class ChatContext(StrictModel):
+    question: Text
+    messages: list[Message] = Field(min_length=2)
+
+    @model_validator(mode="after")
+    def structure(self) -> "ChatContext":
+        expected = ["system", "user"] + ["assistant", "user"] * ((len(self.messages) - 2) // 2)
+        if [msg.role for msg in self.messages] != expected:
+            raise ValueError("Expected system and alternating user/assistant turns")
+        return self
+
+
 class SharedExample(SFTExample):
+    format: Literal["local", "mas-v1"] = "local"
     role: Literal["orchestrator", "subagent"]
 
     @model_validator(mode="after")
     def check_local_context(self) -> "SharedExample":
-        if self.role == "orchestrator":
+        if self.format == "mas-v1":
+            chat = ChatContext.model_validate_json(self.prompt)
+            if chat.question != self.question_id:
+                raise ValueError("Mismatched chat identity")
+        elif self.role == "orchestrator":
             DecisionContext.model_validate_json(self.prompt)
             if (
                 not self.completion.startswith(("ASK: ", "ANSWER: "))
