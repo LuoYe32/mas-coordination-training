@@ -38,3 +38,31 @@ python -m scripts.qwen "$SIZE" train --model "$MODEL" --data "$DATA" --out "$RUN
 При прерывании повторите последнюю команду с --resume. По умолчанию сохранение каждые 100 шагов, хранятся два чекпоинта. Для восстановления нужен полный checkpoint с состоянием оптимизатора, неизменные данные, конфиг, путь модели и число процессов. Если чекпоинтов ещё нет, используйте новый RUN. Для замеров сравнивайте исходную модель и этот же снимок с адаптером на одинаковых отложенных задачах и бюджетах.
 
 Для основного обучения можно задать --epochs и --save-steps. При наличии shared_validation.jsonl в корень запуска экспортируется адаптер с минимальным eval_loss. В режиме smoke проверяется только обучение и восстановление.
+
+## Один узел и экспорт mas_labeling v1
+
+Запускать после освобождения GPU сервером разметки. Это обучение в BF16. Укажите локальные исходные веса Qwen2.5-Instruct BF16, а не квантованный снимок vLLM. Запускайте один процесс этой команды в выделении узла. Не запускайте восемь отдельных копий скрипта.
+
+```bash
+set -euo pipefail
+export OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+SIZE=32
+GPUS=8
+MODEL=/models/Qwen2.5-32B-Instruct
+SOURCE=/path/to/labeling/run/sft
+DATA=outputs/pilot-data
+RUN=outputs/pilot-qwen
+python -m scripts.prepare_shared "$SOURCE" "$DATA"
+args=(--gpus "$GPUS" --model "$MODEL" --data "$DATA" --config "configs/qwen${SIZE}.toml" --zero3 configs/zero3.json --limit 8192)
+python -m scripts.qwen "$SIZE" check "${args[@]}"
+python -m scripts.qwen "$SIZE" smoke "${args[@]}" --out "$RUN-check"
+python -m scripts.qwen "$SIZE" smoke "${args[@]}" --out "$RUN-check" --resume
+```
+
+После проверки логов и запаса памяти запустить из той же оболочки:
+
+```bash
+python -m scripts.qwen "$SIZE" train "${args[@]}" --out "$RUN" --epochs 1 --save-steps 10
+```
+
+При смене числа GPU пересчитайте эффективный batch через команду budget с тем же --gpus и --config. Значения памяти в таблице выше приведены для 8 GPU. Меняйте gradient_accumulation_steps в TOML, если нужно сохранить размер batch. Оценка числа параметров адаптера в budget рассчитана для семи проекций из стандартных профилей.

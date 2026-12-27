@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from src.preparation.mas import convert
 from src.preparation.shared import merge_roles
 
 
@@ -15,7 +16,10 @@ def export(source: Path, out: Path) -> dict[str, Any]:
     with TemporaryDirectory(dir=out.parent) as tmp:
         staging = Path(tmp) / "shared"
         staging.mkdir()
-        report = merge_roles(source, staging)
+        if (source / "sft_manifest.json").is_file():
+            report = convert(source, staging)
+        else:
+            report = merge_roles(source, staging)
         staging.rename(out)
         return report
 

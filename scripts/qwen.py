@@ -16,7 +16,7 @@ from src.schemas.training import SharedExample, TrainingConfig
 from src.training.encoding import encode
 
 ROOT = Path(__file__).resolve().parents[1]
-GPUS = 8
+DEFAULT_GPUS = 8
 # hidden, intermediate, attention heads, layers
 SIZES = {32: (5120, 27648, 40, 64), 72: (8192, 29568, 64, 80)}
 
@@ -43,15 +43,15 @@ def check_model(size: int, model: Path) -> None:
         raise ValueError("Missing safetensors shards")
 
 
-def budget(size: int, config: TrainingConfig) -> dict[str, float]:
+def budget(size: int, config: TrainingConfig, gpus: int = DEFAULT_GPUS) -> dict[str, float]:
     h, m, heads, layers = SIZES[size]
     kv = h // heads * 8
     params = 2 * 152064 * h + h + layers * (2 * h * (h + kv) + 3 * h * m + 2 * h + h + 2 * kv)
     adapter = layers * config.lora.r * (9 * h + 2 * kv + 3 * m)
     return dict(
-        base_bf16_gib_per_rank=round(2 * params / GPUS / 2**30, 2),
+        base_bf16_gib_per_rank=round(2 * params / gpus / 2**30, 2),
         lora_parameters=adapter,
-        effective_batch=GPUS * config.trainer.gradient_accumulation_steps,
+        effective_batch=gpus * config.trainer.gradient_accumulation_steps,
     )
 
 
@@ -103,12 +103,17 @@ def main() -> None:
     p.add_argument("--epochs", type=float, default=1)
     p.add_argument("--save-steps", type=int, default=100)
     p.add_argument("--min-free-gib", type=int, default=1)
+    p.add_argument("--gpus", type=int, default=DEFAULT_GPUS)
+    p.add_argument("--config", type=Path)
+    p.add_argument("--zero3", type=Path, default=ROOT / "configs/zero3.json")
     a = p.parse_args()
+    if a.gpus < 1:
+        p.error("--gpus must be positive")
     if not math.isfinite(a.epochs) or a.epochs <= 0 or a.save_steps < 1 or a.min_free_gib < 0:
         p.error("Invalid epochs, save interval or disk reserve")
-    profile = ROOT / f"configs/qwen{a.size}.toml"
+    profile = (a.config or ROOT / f"configs/qwen{a.size}.toml").resolve()
     config = TrainingConfig.model_validate(tomllib.loads(profile.read_text()))
-    memory = budget(a.size, config)
+    memory = budget(a.size, config, a.gpus)
     print(json.dumps(memory), flush=True)
     if a.mode == "budget":
         return
@@ -124,12 +129,21 @@ def main() -> None:
         return
     if not a.out:
         p.error("Provide --out")
+    from src.schemas.training import ZeroConfig
+
+    ZeroConfig.model_validate_json(a.zero3.read_bytes())
+    import torch
+
+    if torch.cuda.device_count() < a.gpus:
+        p.error(
+            f"Requested {a.gpus} GPUs, visible {torch.cuda.device_count()}. Check CUDA_VISIBLE_DEVICES."
+        )
     data = a.data.resolve()
     extra = ["--epochs", str(a.epochs), "--save-steps", str(a.save_steps)]
     if a.mode == "smoke":
         data = a.out.resolve().with_name(a.out.name + "-smoke-input")
         rows = [r.model_dump_json() + "\n" for r in longest]
-        content = "".join(rows) * (int(memory["effective_batch"]) // 2)
+        content = "".join(rows) * math.ceil(memory["effective_batch"] / 2)
         sample = data / "shared_train.jsonl"
         if a.resume:
             if sample.read_text() != content:
@@ -146,7 +160,7 @@ def main() -> None:
             "-m",
             "torch.distributed.run",
             "--standalone",
-            f"--nproc-per-node={GPUS}",
+            f"--nproc-per-node={a.gpus}",
             "-m",
             "scripts.train",
             str(data),
@@ -162,7 +176,7 @@ def main() -> None:
             "--limit",
             str(a.limit),
             "--zero3",
-            str(ROOT / "configs/zero3.json"),
+            str(a.zero3.resolve()),
             "--min-free-gib",
             str(a.min_free_gib),
             *extra,
